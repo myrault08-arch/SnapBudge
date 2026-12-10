@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SnapBudget — Smart Receipt & Budget Tracker</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tesseract.js v5 for Offline/Client-Side OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Smooth progress bar transition */
+    .progress-fill {
+      transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.3s ease;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen antialiased selection:bg-emerald-100 selection:text-emerald-900">
+
+  <!-- Main Container -->
+  <div class="max-w-2xl mx-auto px-4 py-6 sm:py-8 pb-24">
+
+    <!-- Header -->
+    <header class="flex items-center justify-between mb-6">
+      <div class="flex items-center gap-2.5">
+        <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold tracking-tight text-slate-900">SnapBudget</h1>
+          <p class="text-xs text-slate-500">Offline OCR (Tesseract.js) &bull; Local Storage</p>
+        </div>
+      </div>
+
+      <!-- Currency Selector -->
+      <div class="flex items-center gap-2">
+        <label for="currencySelect" class="sr-only">Currency</label>
+        <select id="currencySelect" class="bg-white border border-slate-200 text-slate-700 text-sm font-medium rounded-xl px-3 py-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer">
+          <option value="₱">₱ PHP</option>
+          <option value="$">$ USD</option>
+          <option value="€">€ EUR</option>
+          <option value="£">£ GBP</option>
+          <option value="¥">¥ JPY</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Budget Setup & Summary Dashboard -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 mb-5">
+      <!-- Budget Input Row -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div>
+          <label for="budgetInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">Total Budget</label>
+          <div class="relative flex items-center">
+            <span id="budgetCurrencyPrefix" class="text-lg font-bold text-slate-400 mr-1.5">₱</span>
+            <input
+              type="number"
+              id="budgetInput"
+              min="0"
+              step="any"
+              placeholder="0.00"
+              class="text-2xl font-bold text-slate-900 bg-transparent border-b-2 border-transparent hover:border-slate-200 focus:border-emerald-500 focus:outline-none w-40 transition-colors"
+            />
+          </div>
+        </div>
+        <div class="text-left sm:text-right">
+          <span id="budgetStatusBadge" class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700">
+            On Track
+          </span>
+        </div>
+      </div>
+
+      <!-- Summary Cards -->
+      <div class="grid grid-cols-2 gap-3 my-4">
+        <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-100">
+          <p class="text-xs font-medium text-slate-500 mb-1">Total Spent</p>
+          <p id="totalSpentDisplay" class="text-xl sm:text-2xl font-bold text-slate-900 truncate">₱0.00</p>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-100">
+          <p class="text-xs font-medium text-slate-500 mb-1">Remaining</p>
+          <p id="remainingDisplay" class="text-xl sm:text-2xl font-bold text-emerald-600 truncate">₱0.00</p>
+        </div>
+      </div>
+
+      <!-- Progress Bar -->
+      <div>
+        <div class="flex justify-between items-center text-xs font-medium text-slate-500 mb-1.5">
+          <span>Budget Used</span>
+          <span id="progressPercent">0%</span>
+        </div>
+        <div class="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+          <div id="progressBar" class="progress-fill h-full bg-emerald-500 rounded-full" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Photo Capture & AI Extraction -->
+    <section class="mb-5">
+      <!-- Hidden File Input supporting mobile camera & gallery -->
+      <input
+        type="file"
+        id="receiptInput"
+        accept="image/*"
+        capture="environment"
+        class="hidden"
+      />
+
+      <button
+        id="snapBtn"
+        type="button"
+        class="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-semibold py-4 px-5 rounded-2xl shadow-md shadow-emerald-600/20 flex items-center justify-center gap-3 transition-all cursor-pointer"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+        <span class="text-base">Take Photo / Upload Receipt</span>
+      </button>
+
+      <!-- Scanning Loading Indicator -->
+      <div id="scanningIndicator" class="hidden mt-3 bg-white border border-emerald-200 rounded-2xl p-4 shadow-sm">
+        <div class="flex items-center gap-3.5">
+          <div class="w-6 h-6 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin shrink-0"></div>
+          <div class="flex-1 min-w-0">
+            <p id="ocrStatusText" class="text-sm font-semibold text-slate-800">Initializing OCR...</p>
+            <p class="text-xs text-slate-500">Running locally in your browser (Tesseract.js)</p>
+          </div>
+        </div>
+        <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mt-3">
+          <div id="ocrProgressBar" class="h-full bg-emerald-500 rounded-full transition-all duration-200" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Status / Error Toast -->
+      <div id="statusToast" class="hidden mt-3 rounded-xl p-3.5 text-sm font-medium flex items-center justify-between gap-2">
+        <span id="statusToastText"></span>
+        <button type="button" onclick="hideToast()" class="text-current opacity-70 hover:opacity-100 p-1">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Quick Manual Entry -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 mb-6">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Quick Manual Entry</h2>
+      <form id="manualForm" class="flex flex-col sm:flex-row gap-2.5">
+        <input
+          type="text"
+          id="manualDesc"
+          placeholder="Item or store name..."
+          required
+          class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-colors"
+        />
+        <div class="flex gap-2.5">
+          <input
+            type="number"
+            id="manualAmount"
+            placeholder="0.00"
+            min="0.01"
+            step="any"
+            required
+            class="w-full sm:w-32 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-colors"
+          />
+          <button
+            type="submit"
+            class="bg-slate-900 hover:bg-slate-800 text-white font-medium text-sm px-4 py-2.5 rounded-xl transition-colors shrink-0 cursor-pointer"
+          >
+            Add
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Purchases List -->
+    <section>
+      <div class="flex items-center justify-between mb-3 px-1">
+        <h2 class="text-sm font-bold text-slate-800">
+          Purchases <span id="purchaseCount" class="text-slate-400 font-medium ml-1">(0)</span>
+        </h2>
+        <button
+          id="clearAllBtn"
+          type="button"
+          class="hidden text-xs font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+        >
+          Clear All
+        </button>
+      </div>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center">
+        <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+          </svg>
+        </div>
+        <p class="text-sm font-medium text-slate-700">No purchases yet</p>
+        <p class="text-xs text-slate-400 mt-1">Snap a receipt photo or add an item manually above.</p>
+      </div>
+
+      <!-- List Container -->
+      <div id="purchasesList" class="space-y-2.5"></div>
+    </section>
+
+  </div>
+
+  <!-- Edit Purchase Modal -->
+  <div id="editModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5">
+      <h3 class="text-base font-bold text-slate-900 mb-4">Edit Purchase</h3>
+      <form id="editForm" class="space-y-3.5">
+        <input type="hidden" id="editId" />
+        <div>
+          <label for="editDesc" class="block text-xs font-medium text-slate-500 mb-1">Description</label>
+          <input type="text" id="editDesc" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div>
+          <label for="editAmount" class="block text-xs font-medium text-slate-500 mb-1">Amount</label>
+          <input type="number" id="editAmount" min="0.01" step="any" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" id="cancelEditBtn" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer">Cancel</button>
+          <button type="submit" class="px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors cursor-pointer">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Clear All Confirmation Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5">
+      <h3 class="text-base font-bold text-slate-900 mb-1.5">Clear all purchases?</h3>
+      <p class="text-sm text-slate-500 mb-5">This will remove all items from your list. Your total budget setting will be kept.</p>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="cancelClearBtn" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer">Cancel</button>
+        <button type="button" id="confirmClearBtn" class="px-4 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors cursor-pointer">Clear All</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Preview Modal -->
+  <div id="imageModal" class="hidden fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center p-4" onclick="closeImageModal()">
+    <div class="relative max-w-lg w-full" onclick="event.stopPropagation()">
+      <button type="button" onclick="closeImageModal()" class="absolute -top-10 right-0 text-white/80 hover:text-white p-1 cursor-pointer">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+      <img id="modalImage" src="" alt="Receipt preview" class="w-full max-h-[80vh] object-contain rounded-2xl bg-black/20" />
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // State & Persistence (localStorage)
+    // ==========================================
+    const STORAGE_KEY = 'snapbudget_data_v1';
+
+    let state = {
+      budget: 5000,
+      currency: '₱',
+      purchases: [] // { id, description, amount, thumbnail, timestamp }
+    };
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          state.budget = typeof parsed.budget === 'number' ? parsed.budget : 5000;
+          state.currency = parsed.currency || '₱';
+          state.purchases = Array.isArray(parsed.purchases) ? parsed.purchases : [];
+        }
+      } catch (e) {
+        console.warn('Could not load saved state:', e);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        // Handle quota exceeded if many large thumbnails are stored
+        console.warn('Could not save state to localStorage:', e);
+      }
+    }
+
+    // ==========================================
+    // DOM Elements
+    // ==========================================
+    const currencySelect = document.getElementById('currencySelect');
+    const budgetInput = document.getElementById('budgetInput');
+    const budgetCurrencyPrefix = document.getElementById('budgetCurrencyPrefix');
+    const budgetStatusBadge = document.getElementById('budgetStatusBadge');
+    const totalSpentDisplay = document.getElementById('totalSpentDisplay');
+    const remainingDisplay = document.getElementById('remainingDisplay');
+    const progressPercent = document.getElementById('progressPercent');
+    const progressBar = document.getElementById('progressBar');
+
+    const receiptInput = document.getElementById('receiptInput');
+    const snapBtn = document.getElementById('snapBtn');
+    const scanningIndicator = document.getElementById('scanningIndicator');
+    const ocrStatusText = document.getElementById('ocrStatusText');
+    const ocrProgressBar = document.getElementById('ocrProgressBar');
+    const statusToast = document.getElementById('statusToast');
+    const statusToastText = document.getElementById('statusToastText');
+
+    const manualForm = document.getElementById('manualForm');
+    const manualDesc = document.getElementById('manualDesc');
+    const manualAmount = document.getElementById('manualAmount');
+
+    const purchaseCount = document.getElementById('purchaseCount');
+    const clearAllBtn = document.getElementById('clearAllBtn');
+    const emptyState = document.getElementById('emptyState');
+    const purchasesList = document.getElementById('purchasesList');
+
+    const editModal = document.getElementById('editModal');
+    const editForm = document.getElementById('editForm');
+    const editId = document.getElementById('editId');
+    const editDesc = document.getElementById('editDesc');
+    const editAmount = document.getElementById('editAmount');
+    const cancelEditBtn = document.getElementById('cancelEditBtn');
+
+    const confirmModal = document.getElementById('confirmModal');
+    const cancelClearBtn = document.getElementById('cancelClearBtn');
+    const confirmClearBtn = document.getElementById('confirmClearBtn');
+
+    const imageModal = document.getElementById('imageModal');
+    const modalImage = document.getElementById('modalImage');
+
+    // ==========================================
+    // Image Compression & Offline OCR (Tesseract.js)
+    // ==========================================
+    function resizeImageToBase64(file, maxDim = 1200, quality = 0.85) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            resolve({ dataUrl });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function parseReceiptText(rawText) {
+      const lines = rawText
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(line => line.length > 0);
+
+      // 1. Extract Store / Item Name (first meaningful text line)
+      let description = 'Scanned Receipt';
+      for (const line of lines) {
+        // Skip lines that are mostly numbers, dates, or symbols
+        const lettersOnly = line.replace(/[^a-zA-Z]/g, '');
+        if (lettersOnly.length >= 3 && !/^(total|subtotal|tax|cash|change|date|time|receipt)/i.test(line)) {
+          description = line.replace(/[^\w\s&'-]/g, '').trim().slice(0, 40) || 'Scanned Receipt';
+          break;
+        }
+      }
+
+      // 2. Extract Total Cost
+      // Helper to extract numbers like 1,234.56 or 45.00 from a line
+      const extractNumbers = (str) => {
+        const matches = str.match(/(?:[$₱€£¥]?\s*)(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})|\d+(?:\.\d{1,2}))/g);
+        if (!matches) return [];
+        return matches
+          .map(m => parseFloat(m.replace(/[^0-9.]/g, '')))
+          .filter(n => !isNaN(n) && n > 0 && n < 1000000);
+      };
+
+      let amount = null;
+      const priorityKeywords = [
+        /grand\s*total/i,
+        /total\s*due/i,
+        /amount\s*due/i,
+        /balance\s*due/i,
+        /net\s*total/i,
+        /\btotal\b/i,
+        /sub\s*total/i
+      ];
+
+      // Search from bottom up for total keywords (totals are usually near the bottom)
+      for (const regex of priorityKeywords) {
+        for (let i = lines.length - 1; i >= 0; i--) {
+          if (regex.test(lines[i])) {
+            const nums = extractNumbers(lines[i]);
+            if (nums.length > 0) {
+              amount = nums[nums.length - 1];
+              break;
+            }
+          }
+        }
+        if (amount !== null) break;
+      }
+
+      // Fallback: pick the largest decimal number found on the receipt
+      if (amount === null) {
+        let allNums = [];
+        for (const line of lines) {
+          allNums = allNums.concat(extractNumbers(line));
+        }
+        if (allNums.length > 0) {
+          amount = Math.max(...allNums);
+        }
+      }
+
+      return { description, amount };
+    }
+
+    async function runOfflineOCR(imageDataUrl) {
+      if (typeof Tesseract === 'undefined') {
+        throw new Error('Tesseract.js failed to load.');
+      }
+
+      ocrStatusText.textContent = 'Initializing OCR...';
+      ocrProgressBar.style.width = '10%';
+
+      const result = await Tesseract.recognize(imageDataUrl, 'eng', {
+        logger: (m) => {
+          if (m.status === 'recognizing text') {
+            const pct = Math.round((m.progress || 0) * 100);
+            ocrStatusText.textContent = `Recognizing text... ${pct}%`;
+            ocrProgressBar.style.width = `${Math.max(15, pct)}%`;
+          } else if (m.status) {
+            ocrStatusText.textContent = `${m.status.charAt(0).toUpperCase() + m.status.slice(1)}...`;
+          }
+        }
+      });
+
+      return parseReceiptText(result.data.text || '');
+    }
+
+    // ==========================================
+    // Purchase CRUD Operations
+    // ==========================================
+    function addPurchase(description, amount, thumbnail = null) {
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const dateStr = now.toLocaleDateString([], { month: 'short', day: 'numeric' });
+
+      state.purchases.unshift({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        description: description.trim() || 'Receipt Purchase',
+        amount: Math.max(0, Number(amount) || 0),
+        thumbnail,
+        timestamp: `${dateStr}, ${timeStr}`
+      });
+
+      saveState();
+      renderAll();
+    }
+
+    window.deletePurchase = function(id) {
+      state.purchases = state.purchases.filter(p => p.id !== id);
+      saveState();
+      renderAll();
+    };
+
+    window.openEditModal = function(id) {
+      const item = state.purchases.find(p => p.id === id);
+      if (!item) return;
+      editId.value = item.id;
+      editDesc.value = item.description;
+      editAmount.value = item.amount;
+      editModal.classList.remove('hidden');
+    };
+
+    window.openImageModal = function(id) {
+      const item = state.purchases.find(p => p.id === id);
+      if (!item || !item.thumbnail) return;
+      modalImage.src = item.thumbnail;
+      imageModal.classList.remove('hidden');
+    };
+
+    window.closeImageModal = function() {
+      imageModal.classList.add('hidden');
+      modalImage.src = '';
+    };
+
+    // ==========================================
+    // Event Listeners
+    // ==========================================
+    currencySelect.addEventListener('change', (e) => {
+      state.currency = e.target.value;
+      saveState();
+      renderAll();
+    });
+
+    budgetInput.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      state.budget = isNaN(val) || val < 0 ? 0 : val;
+      saveState();
+      renderDashboard();
+    });
+
+    snapBtn.addEventListener('click', () => {
+      receiptInput.value = '';
+      receiptInput.click();
+    });
+
+    receiptInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+
+      hideToast();
+      scanningIndicator.classList.remove('hidden');
+      snapBtn.disabled = true;
+      snapBtn.classList.add('opacity-70');
+
+      try {
+        // Resize for faster OCR & create a smaller thumbnail for localStorage
+        const { dataUrl: ocrImageUrl } = await resizeImageToBase64(file, 1200, 0.85);
+        const { dataUrl: thumbUrl } = await resizeImageToBase64(file, 300, 0.7);
+
+        const extracted = await runOfflineOCR(ocrImageUrl);
+        const amount = Number(extracted.amount);
+
+        if (isNaN(amount) || amount <= 0) {
+          throw new Error('Could not detect a valid price.');
+        }
+
+        addPurchase(extracted.description || 'Scanned Receipt', amount, thumbUrl);
+        showToast(`Added "${extracted.description}" (${formatMoney(amount)}). Tap Edit to adjust if needed.`);
+      } catch (err) {
+        console.error(err);
+        showToast('Could not read the receipt clearly. Please try again or enter manually.', 'error');
+      } finally {
+        scanningIndicator.classList.add('hidden');
+        ocrProgressBar.style.width = '0%';
+        snapBtn.disabled = false;
+        snapBtn.classList.remove('opacity-70');
+      }
+    });
+
+    manualForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const desc = manualDesc.value.trim();
+      const amt = parseFloat(manualAmount.value);
+      if (!desc || isNaN(amt) || amt <= 0) return;
+
+      addPurchase(desc, amt);
+      manualDesc.value = '';
+      manualAmount.value = '';
+      showToast(`Added "${desc}" (${formatMoney(amt)})`);
+    });
+
+    editForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = editId.value;
+      const item = state.purchases.find(p => p.id === id);
+      if (item) {
+        item.description = editDesc.value.trim() || item.description;
+        const amt = parseFloat(editAmount.value);
+        if (!isNaN(amt) && amt >= 0) {
+          item.amount = amt;
+        }
+        saveState();
+        renderAll();
+      }
+      editModal.classList.add('hidden');
+    });
+
+    cancelEditBtn.addEventListener('click', () => {
+      editModal.classList.add('hidden');
+    });
+
+    clearAllBtn.addEventListener('click', () => {
+      confirmModal.classList.remove('hidden');
+    });
+
+    cancelClearBtn.addEventListener('click', () => {
+      confirmModal.classList.add('hidden');
+    });
+
+    confirmClearBtn.addEventListener('click', () => {
+      state.purchases = [];
+      saveState();
+      renderAll();
+      confirmModal.classList.add('hidden');
+      showToast('All purchases cleared.');
+    });
+
+    // Initialize App
+    loadState();
+    renderAll();
+  </script>
+</body>
+</html>
