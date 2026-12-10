@@ -613,6 +613,101 @@
       showToast('All purchases cleared.');
     });
 
+    // ==========================================
+    // Formatting, Toasts & Rendering
+    // ==========================================
+    function formatMoney(amount) {
+      const num = Number(amount) || 0;
+      return `${state.currency}${num.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+      })}`;
+    }
+
+    function showToast(message, type = 'success') {
+      statusToastText.textContent = message;
+      statusToast.className =
+        type === 'error'
+          ? 'mt-3 rounded-xl p-3.5 text-sm font-medium flex items-center justify-between gap-2 bg-rose-50 text-rose-800 border border-rose-200'
+          : 'mt-3 rounded-xl p-3.5 text-sm font-medium flex items-center justify-between gap-2 bg-emerald-50 text-emerald-800 border border-emerald-200';
+      statusToast.classList.remove('hidden');
+    }
+
+    function hideToast() {
+      statusToast.classList.add('hidden');
+    }
+
+    function renderDashboard() {
+      budgetCurrencyPrefix.textContent = state.currency;
+      currencySelect.value = state.currency;
+      if (document.activeElement !== budgetInput) {
+        budgetInput.value = state.budget;
+      }
+
+      const totalSpent = state.purchases.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+      const remaining = state.budget - totalSpent;
+      const pct = state.budget > 0 ? Math.min(100, Math.round((totalSpent / state.budget) * 100)) : 0;
+
+      totalSpentDisplay.textContent = formatMoney(totalSpent);
+      remainingDisplay.textContent = formatMoney(remaining);
+      progressPercent.textContent = `${pct}%`;
+      progressBar.style.width = `${pct}%`;
+
+      if (remaining < 0) {
+        remainingDisplay.className = 'text-xl sm:text-2xl font-bold text-rose-600 truncate';
+        progressBar.className = 'progress-fill h-full bg-rose-500 rounded-full';
+        budgetStatusBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700';
+        budgetStatusBadge.textContent = 'Over Budget';
+      } else if (state.budget > 0 && remaining <= state.budget * 0.15) {
+        remainingDisplay.className = 'text-xl sm:text-2xl font-bold text-amber-600 truncate';
+        progressBar.className = 'progress-fill h-full bg-amber-500 rounded-full';
+        budgetStatusBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700';
+        budgetStatusBadge.textContent = 'Near Limit';
+      } else {
+        remainingDisplay.className = 'text-xl sm:text-2xl font-bold text-emerald-600 truncate';
+        progressBar.className = 'progress-fill h-full bg-emerald-500 rounded-full';
+        budgetStatusBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700';
+        budgetStatusBadge.textContent = 'On Track';
+      }
+    }
+
+    function renderPurchases() {
+      purchaseCount.textContent = `(${state.purchases.length})`;
+      clearAllBtn.classList.toggle('hidden', state.purchases.length === 0);
+      emptyState.classList.toggle('hidden', state.purchases.length > 0);
+
+      purchasesList.innerHTML = state.purchases
+        .map((item) => {
+          const safeDesc = item.description.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          const thumbHtml = item.thumbnail
+            ? `<button type="button" onclick="openImageModal('${item.id}')" class="w-11 h-11 rounded-xl overflow-hidden border border-slate-200 shrink-0 cursor-pointer"><img src="${item.thumbnail}" alt="${safeDesc}" class="w-full h-full object-cover" /></button>`
+            : `<div class="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center text-xs font-bold shrink-0">${state.currency}</div>`;
+
+          return `
+            <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 flex items-center justify-between gap-3 shadow-2xs">
+              <div class="flex items-center gap-3 min-w-0">
+                ${thumbHtml}
+                <div class="min-w-0">
+                  <p class="text-sm font-semibold text-slate-900 truncate">${safeDesc}</p>
+                  <p class="text-xs text-slate-400">${item.timestamp || ''}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="text-sm font-bold text-slate-900 mr-1">${formatMoney(item.amount)}</span>
+                <button type="button" onclick="openEditModal('${item.id}')" class="text-xs font-medium text-slate-600 hover:bg-slate-100 px-2.5 py-1.5 rounded-lg cursor-pointer">Edit</button>
+                <button type="button" onclick="deletePurchase('${item.id}')" class="text-xs font-medium text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg cursor-pointer">Delete</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    function renderAll() {
+      renderDashboard();
+      renderPurchases();
+    }
+
     // Initialize App
     loadState();
     renderAll();
