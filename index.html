@@ -188,10 +188,10 @@
         <!-- Interactive Raw OCR Output & Price Picker -->
         <details id="rawOcrDetails" class="hidden mt-2.5 pt-2.5 border-t border-current/15 text-xs">
           <summary class="cursor-pointer opacity-85 hover:opacity-100 font-semibold">
-            Pick price from raw OCR text
+            Stage price or name into Quick Manual Entry
           </summary>
 
-          <!-- Tap any detected number -->
+          <!-- Tap any detected number to stage into Unit Price -->
           <div id="ocrPriceChips" class="flex flex-wrap gap-1.5 mt-2"></div>
 
           <!-- Highlight any text in here, then click Use Selection -->
@@ -206,26 +206,38 @@
               id="useSelectionPriceBtn"
               class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer transition-colors"
             >
-              Use Selection as Price
+              Stage Selection as Price
             </button>
             <button
               type="button"
               id="useSelectionNameBtn"
               class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer transition-colors"
             >
-              Use Selection as Name
+              Stage Selection as Name
             </button>
           </div>
         </details>
       </div>
     </section>
 
-    <!-- Quick Manual Entry -->
-    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 mb-6">
+    <!-- Quick Manual Entry (also acts as the OCR review/staging box) -->
+    <section id="manualSection" class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-4 mb-6">
       <div class="flex items-center justify-between mb-3">
         <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Quick Manual Entry</h2>
         <span id="manualSubtotalPreview" class="text-xs font-semibold text-emerald-600">Total: ₱0.00</span>
       </div>
+
+      <!-- Attached Receipt Draft Indicator -->
+      <div id="ocrDraftBanner" class="hidden mb-3 flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs text-emerald-900">
+        <div class="flex items-center gap-2 min-w-0">
+          <img id="ocrDraftThumb" src="" alt="Staged receipt" class="w-7 h-7 rounded-md object-cover border border-emerald-300 shrink-0" />
+          <span class="truncate font-medium">Receipt photo attached — adjust Qty &amp; tap Add</span>
+        </div>
+        <button type="button" id="clearDraftBtn" class="text-emerald-700 hover:text-emerald-950 font-semibold shrink-0 cursor-pointer">
+          Clear
+        </button>
+      </div>
+
       <form id="manualForm" class="space-y-2.5">
         <input
           type="text"
@@ -374,9 +386,8 @@
       purchases: []
     };
 
-    // Tracks the most recently scanned receipt for interactive picking
-    let pendingReceiptThumb = null;
-    let pendingReceiptDesc = 'Scanned Receipt';
+    // Staged receipt thumbnail attached to Quick Manual Entry
+    let stagedReceiptThumb = null;
 
     function loadState() {
       try {
@@ -438,6 +449,10 @@
     const useSelectionPriceBtn = document.getElementById('useSelectionPriceBtn');
     const useSelectionNameBtn = document.getElementById('useSelectionNameBtn');
 
+    const manualSection = document.getElementById('manualSection');
+    const ocrDraftBanner = document.getElementById('ocrDraftBanner');
+    const ocrDraftThumb = document.getElementById('ocrDraftThumb');
+    const clearDraftBtn = document.getElementById('clearDraftBtn');
     const manualForm = document.getElementById('manualForm');
     const manualDesc = document.getElementById('manualDesc');
     const manualQty = document.getElementById('manualQty');
@@ -517,14 +532,12 @@
       let s = String(token || '').replace(/[^\d.,]/g, '').trim();
       if (!s) return NaN;
 
-      // Comma as decimal (e.g., 125,50) vs thousands (1,250.50)
       if (/,\d{1,2}$/.test(s) && !s.includes('.')) {
         s = s.replace(',', '.');
       } else {
         s = s.replace(/,/g, '');
       }
 
-      // Collapse accidental OCR double dots (e.g., 1.250.00 -> 1250.00)
       const parts = s.split('.');
       if (parts.length > 2) {
         const dec = parts.pop();
@@ -684,16 +697,35 @@
     }
 
     // ==========================================
-    // Interactive OCR Price / Name Picking
+    // Staging OCR Picks into Quick Manual Entry
     // ==========================================
-    function applyPickedPrice(price) {
+    function renderDraftBanner() {
+      if (stagedReceiptThumb) {
+        ocrDraftThumb.src = stagedReceiptThumb;
+        ocrDraftBanner.classList.remove('hidden');
+      } else {
+        ocrDraftThumb.src = '';
+        ocrDraftBanner.classList.add('hidden');
+      }
+    }
+
+    function clearDraft() {
+      stagedReceiptThumb = null;
+      renderDraftBanner();
+    }
+
+    clearDraftBtn.addEventListener('click', clearDraft);
+
+    function stagePriceIntoManualEntry(price) {
       if (!Number.isFinite(price) || price <= 0) return;
-      addPurchase(pendingReceiptDesc, price, 1, pendingReceiptThumb);
-      showToast(
-        `Added "${pendingReceiptDesc}" (${formatMoney(price)}).`,
-        'success',
-        rawOcrText.textContent
-      );
+      manualAmount.value = price.toFixed(2);
+      if (!manualDesc.value.trim()) {
+        manualDesc.value = 'Scanned Receipt';
+      }
+      updateManualSubtotalPreview();
+      manualSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      manualQty.focus();
+      manualQty.select();
     }
 
     useSelectionPriceBtn.addEventListener('click', () => {
@@ -707,26 +739,18 @@
         );
         return;
       }
-      applyPickedPrice(val);
+      stagePriceIntoManualEntry(val);
     });
 
     useSelectionNameBtn.addEventListener('click', () => {
       const sel = (window.getSelection()?.toString() || '').trim();
       if (!sel) {
-        showToast('Highlight text in the OCR box first to set the name.', 'error', rawOcrText.textContent);
+        showToast('Highlight text in the OCR box first to stage the name.', 'error', rawOcrText.textContent);
         return;
       }
-      pendingReceiptDesc = sel.slice(0, 40);
-      if (
-        state.purchases.length > 0 &&
-        pendingReceiptThumb &&
-        state.purchases[0].thumbnail === pendingReceiptThumb
-      ) {
-        state.purchases[0].description = pendingReceiptDesc;
-        saveState();
-        renderPurchases();
-      }
-      showToast(`Set name to "${pendingReceiptDesc}".`, 'success', rawOcrText.textContent);
+      manualDesc.value = sel.slice(0, 40);
+      manualSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      manualDesc.focus();
     });
 
     // ==========================================
@@ -850,24 +874,28 @@
 
       try {
         const { dataUrl: thumbUrl } = await resizeImageToBase64(file, 300, 0.7, false);
-        pendingReceiptThumb = thumbUrl;
+        stagedReceiptThumb = thumbUrl;
+        renderDraftBanner();
 
         const extracted = await runSelectedOCR(file);
-        pendingReceiptDesc = extracted.description || 'Scanned Receipt';
+        if (!manualDesc.value.trim() && extracted.description) {
+          manualDesc.value = extracted.description;
+        }
 
         const amount = Number(extracted.amount);
         if (isNaN(amount) || amount <= 0) {
           showToast(
-            'Could not auto-detect total. Tap a price below or highlight it in the OCR text.',
+            'Auto-total missed. Tap a price chip below to stage it in Quick Manual Entry, then set Qty and Add.',
             'error',
             extracted.rawText
           );
           return;
         }
 
-        addPurchase(pendingReceiptDesc, amount, 1, thumbUrl);
+        manualAmount.value = amount.toFixed(2);
+        updateManualSubtotalPreview();
         showToast(
-          `Added "${pendingReceiptDesc}" (${formatMoney(amount)}). Tap Edit or pick another price below.`,
+          `Staged "${manualDesc.value}" (${formatMoney(amount)}) in Quick Manual Entry. Adjust Qty and tap Add.`,
           'success',
           extracted.rawText
         );
@@ -889,10 +917,11 @@
       const amt = parseFloat(manualAmount.value);
       if (!desc || isNaN(amt) || amt <= 0) return;
 
-      addPurchase(desc, amt, qty);
+      addPurchase(desc, amt, qty, stagedReceiptThumb);
       manualDesc.value = '';
       manualQty.value = '1';
       manualAmount.value = '';
+      clearDraft();
       updateManualSubtotalPreview();
       showToast(`Added "${desc}" (${qty} × ${formatMoney(amt)} = ${formatMoney(qty * amt)})`);
     });
@@ -963,7 +992,7 @@
           .join('');
 
         ocrPriceChips.querySelectorAll('button[data-price]').forEach((btn) => {
-          btn.addEventListener('click', () => applyPickedPrice(parseFloat(btn.dataset.price)));
+          btn.addEventListener('click', () => stagePriceIntoManualEntry(parseFloat(btn.dataset.price)));
         });
 
         rawOcrDetails.classList.remove('hidden');
@@ -1077,6 +1106,7 @@
     function renderAll() {
       renderDashboard();
       renderPurchases();
+      renderDraftBanner();
       updateManualSubtotalPreview();
     }
 
