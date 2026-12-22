@@ -120,7 +120,7 @@
           </select>
         </div>
 
-        <!-- Optional OCR.space API Key Input (shown only when OCR.space is selected) -->
+        <!-- Optional OCR.space API Key Input -->
         <div id="ocrSpaceKeyRow" class="hidden mt-3 pt-3 border-t border-slate-100">
           <div class="flex flex-col sm:flex-row sm:items-center gap-2">
             <label for="ocrSpaceKeyInput" class="text-xs font-medium text-slate-500 shrink-0">
@@ -174,7 +174,7 @@
         </div>
       </div>
 
-      <!-- Status / Error Toast -->
+      <!-- Status / Error Toast + Interactive OCR Picker -->
       <div id="statusToast" class="hidden rounded-xl p-3.5 text-sm font-medium">
         <div class="flex items-center justify-between gap-2">
           <span id="statusToastText"></span>
@@ -184,10 +184,38 @@
             </svg>
           </button>
         </div>
-        <!-- Collapsible Raw OCR Output for Debugging -->
-        <details id="rawOcrDetails" class="hidden mt-2 pt-2 border-t border-current/15 text-xs">
-          <summary class="cursor-pointer opacity-80 hover:opacity-100 font-semibold">Show raw OCR text</summary>
-          <pre id="rawOcrText" class="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] opacity-90 max-h-32 overflow-y-auto bg-white/60 p-2 rounded-lg"></pre>
+
+        <!-- Interactive Raw OCR Output & Price Picker -->
+        <details id="rawOcrDetails" class="hidden mt-2.5 pt-2.5 border-t border-current/15 text-xs">
+          <summary class="cursor-pointer opacity-85 hover:opacity-100 font-semibold">
+            Pick price from raw OCR text
+          </summary>
+
+          <!-- Tap any detected number -->
+          <div id="ocrPriceChips" class="flex flex-wrap gap-1.5 mt-2"></div>
+
+          <!-- Highlight any text in here, then click Use Selection -->
+          <div
+            id="rawOcrText"
+            class="mt-2 whitespace-pre-wrap break-words font-mono text-[11px] bg-white/85 text-slate-800 p-2.5 rounded-lg max-h-40 overflow-y-auto select-text border border-slate-200"
+          ></div>
+
+          <div class="flex flex-wrap items-center gap-2 mt-2">
+            <button
+              type="button"
+              id="useSelectionPriceBtn"
+              class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer transition-colors"
+            >
+              Use Selection as Price
+            </button>
+            <button
+              type="button"
+              id="useSelectionNameBtn"
+              class="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-semibold cursor-pointer transition-colors"
+            >
+              Use Selection as Name
+            </button>
+          </div>
         </details>
       </div>
     </section>
@@ -343,8 +371,12 @@
       currency: '₱',
       ocrEngine: 'tesseract_enhanced',
       ocrSpaceApiKey: 'helloworld',
-      purchases: [] // { id, description, qty, amount (unitPrice), thumbnail, timestamp }
+      purchases: []
     };
+
+    // Tracks the most recently scanned receipt for interactive picking
+    let pendingReceiptThumb = null;
+    let pendingReceiptDesc = 'Scanned Receipt';
 
     function loadState() {
       try {
@@ -402,6 +434,9 @@
     const statusToastText = document.getElementById('statusToastText');
     const rawOcrDetails = document.getElementById('rawOcrDetails');
     const rawOcrText = document.getElementById('rawOcrText');
+    const ocrPriceChips = document.getElementById('ocrPriceChips');
+    const useSelectionPriceBtn = document.getElementById('useSelectionPriceBtn');
+    const useSelectionNameBtn = document.getElementById('useSelectionNameBtn');
 
     const manualForm = document.getElementById('manualForm');
     const manualDesc = document.getElementById('manualDesc');
@@ -431,7 +466,7 @@
     const modalImage = document.getElementById('modalImage');
 
     // ==========================================
-    // Image Preprocessing & Multi-Engine OCR
+    // Image Preprocessing & Number Helpers
     // ==========================================
     function resizeImageToBase64(file, maxDim = 1400, quality = 0.88, enhance = false) {
       return new Promise((resolve, reject) => {
@@ -455,7 +490,6 @@
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, width, height);
 
-            // Optional Grayscale + Contrast Boost for thermal receipts
             if (enhance) {
               const imageData = ctx.getImageData(0, 0, width, height);
               const d = imageData.data;
@@ -463,15 +497,13 @@
               for (let i = 0; i < d.length; i += 4) {
                 const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
                 let val = (gray - 128) * contrast + 128;
-                // Gentle thresholding to clean up faded backgrounds
                 val = val > 180 ? 255 : val < 90 ? 0 : val;
                 d[i] = d[i + 1] = d[i + 2] = Math.max(0, Math.min(255, val));
               }
               ctx.putImageData(imageData, 0, 0);
             }
 
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
-            resolve({ dataUrl });
+            resolve({ dataUrl: canvas.toDataURL('image/jpeg', quality) });
           };
           img.onerror = reject;
           img.src = e.target.result;
@@ -479,6 +511,43 @@
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
+    }
+
+    function normalizeOcrNumber(token) {
+      let s = String(token || '').replace(/[^\d.,]/g, '').trim();
+      if (!s) return NaN;
+
+      // Comma as decimal (e.g., 125,50) vs thousands (1,250.50)
+      if (/,\d{1,2}$/.test(s) && !s.includes('.')) {
+        s = s.replace(',', '.');
+      } else {
+        s = s.replace(/,/g, '');
+      }
+
+      // Collapse accidental OCR double dots (e.g., 1.250.00 -> 1250.00)
+      const parts = s.split('.');
+      if (parts.length > 2) {
+        const dec = parts.pop();
+        s = parts.join('') + '.' + dec;
+      }
+
+      const num = parseFloat(s);
+      return Number.isFinite(num) && num > 0 && num < 1000000 ? num : NaN;
+    }
+
+    function extractCandidatePrices(rawText) {
+      const matches = (rawText || '').match(/(?:[$₱€£¥]|php)?\s*\d[\d\s.,]{0,10}\d|\d+(?:[.,]\d{1,2})?/gi) || [];
+      const seen = new Set();
+      const candidates = [];
+
+      for (const m of matches) {
+        const val = normalizeOcrNumber(m);
+        if (!Number.isNaN(val) && !seen.has(val)) {
+          seen.add(val);
+          candidates.push(val);
+        }
+      }
+      return candidates.slice(0, 14);
     }
 
     function parseReceiptText(rawText) {
@@ -497,11 +566,9 @@
       }
 
       const extractNumbers = (str) => {
-        const matches = str.match(/(?:[$₱€£¥]?\s*)(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})|\d+(?:\.\d{1,2}))/g);
+        const matches = str.match(/(?:[$₱€£¥]|php)?\s*\d[\d\s.,]{0,10}\d|\d+(?:[.,]\d{1,2})?/gi);
         if (!matches) return [];
-        return matches
-          .map(m => parseFloat(m.replace(/[^0-9.]/g, '')))
-          .filter(n => !isNaN(n) && n > 0 && n < 1000000);
+        return matches.map(normalizeOcrNumber).filter(n => !Number.isNaN(n));
       };
 
       let amount = null;
@@ -530,10 +597,7 @@
       }
 
       if (amount === null) {
-        let allNums = [];
-        for (const line of lines) {
-          allNums = allNums.concat(extractNumbers(line));
-        }
+        const allNums = extractCandidatePrices(rawText);
         if (allNums.length > 0) {
           amount = Math.max(...allNums);
         }
@@ -542,6 +606,9 @@
       return { description, amount, rawText };
     }
 
+    // ==========================================
+    // Multi-Engine OCR Runners
+    // ==========================================
     async function runTesseractOCR(imageDataUrl, enhanced = false) {
       if (typeof Tesseract === 'undefined') {
         throw new Error('Tesseract.js failed to load.');
@@ -579,7 +646,7 @@
       formData.append('language', 'eng');
       formData.append('isOverlayRequired', 'false');
       formData.append('isTable', 'true');
-      formData.append('OCREngine', '2'); // Engine 2 is best for receipts & rotated text
+      formData.append('OCREngine', '2');
 
       const apiKey = (state.ocrSpaceApiKey || 'helloworld').trim();
       const response = await fetch('https://api.ocr.space/parse/image', {
@@ -615,6 +682,52 @@
       }
       return await runTesseractOCR(ocrImageUrl, shouldEnhance);
     }
+
+    // ==========================================
+    // Interactive OCR Price / Name Picking
+    // ==========================================
+    function applyPickedPrice(price) {
+      if (!Number.isFinite(price) || price <= 0) return;
+      addPurchase(pendingReceiptDesc, price, 1, pendingReceiptThumb);
+      showToast(
+        `Added "${pendingReceiptDesc}" (${formatMoney(price)}).`,
+        'success',
+        rawOcrText.textContent
+      );
+    }
+
+    useSelectionPriceBtn.addEventListener('click', () => {
+      const sel = window.getSelection()?.toString() || '';
+      const val = normalizeOcrNumber(sel);
+      if (Number.isNaN(val)) {
+        showToast(
+          'Highlight a number in the OCR text first, or tap one of the price chips.',
+          'error',
+          rawOcrText.textContent
+        );
+        return;
+      }
+      applyPickedPrice(val);
+    });
+
+    useSelectionNameBtn.addEventListener('click', () => {
+      const sel = (window.getSelection()?.toString() || '').trim();
+      if (!sel) {
+        showToast('Highlight text in the OCR box first to set the name.', 'error', rawOcrText.textContent);
+        return;
+      }
+      pendingReceiptDesc = sel.slice(0, 40);
+      if (
+        state.purchases.length > 0 &&
+        pendingReceiptThumb &&
+        state.purchases[0].thumbnail === pendingReceiptThumb
+      ) {
+        state.purchases[0].description = pendingReceiptDesc;
+        saveState();
+        renderPurchases();
+      }
+      showToast(`Set name to "${pendingReceiptDesc}".`, 'success', rawOcrText.textContent);
+    });
 
     // ==========================================
     // Purchase CRUD Operations
@@ -737,21 +850,24 @@
 
       try {
         const { dataUrl: thumbUrl } = await resizeImageToBase64(file, 300, 0.7, false);
-        const extracted = await runSelectedOCR(file);
-        const amount = Number(extracted.amount);
+        pendingReceiptThumb = thumbUrl;
 
+        const extracted = await runSelectedOCR(file);
+        pendingReceiptDesc = extracted.description || 'Scanned Receipt';
+
+        const amount = Number(extracted.amount);
         if (isNaN(amount) || amount <= 0) {
           showToast(
-            'Could not detect a valid price. Try switching the OCR Engine above or enter manually.',
+            'Could not auto-detect total. Tap a price below or highlight it in the OCR text.',
             'error',
             extracted.rawText
           );
           return;
         }
 
-        addPurchase(extracted.description || 'Scanned Receipt', amount, 1, thumbUrl);
+        addPurchase(pendingReceiptDesc, amount, 1, thumbUrl);
         showToast(
-          `Added "${extracted.description}" (${formatMoney(amount)}). Tap Edit or +/- to adjust.`,
+          `Added "${pendingReceiptDesc}" (${formatMoney(amount)}). Tap Edit or pick another price below.`,
           'success',
           extracted.rawText
         );
@@ -838,9 +954,25 @@
 
       if (debugText && debugText.trim()) {
         rawOcrText.textContent = debugText.trim();
+        const candidates = extractCandidatePrices(debugText);
+        ocrPriceChips.innerHTML = candidates
+          .map(
+            (val) =>
+              `<button type="button" data-price="${val}" class="px-2.5 py-1 rounded-full bg-white hover:bg-emerald-600 hover:text-white text-slate-800 border border-slate-300 font-semibold text-xs cursor-pointer transition-colors">${formatMoney(val)}</button>`
+          )
+          .join('');
+
+        ocrPriceChips.querySelectorAll('button[data-price]').forEach((btn) => {
+          btn.addEventListener('click', () => applyPickedPrice(parseFloat(btn.dataset.price)));
+        });
+
         rawOcrDetails.classList.remove('hidden');
+        if (type === 'error') {
+          rawOcrDetails.open = true;
+        }
       } else {
         rawOcrDetails.classList.add('hidden');
+        ocrPriceChips.innerHTML = '';
       }
 
       statusToast.classList.remove('hidden');
@@ -954,6 +1086,3 @@
   </script>
 </body>
 </html>
-```[cite: 1]
-
-Give the **High-Contrast Receipt** mode a try first on thermal slips—and if a receipt is still too faded or crumpled, flip the dropdown to **OCR.space Cloud API**. If you want to add another engine (like Google Cloud Vision or Gemini API) to that same dropdown later, it's just one extra `if` block inside `runSelectedOCR()`.
